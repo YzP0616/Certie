@@ -1,0 +1,20 @@
+{
+  "name": "certie",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Certie: Online Certification Monitoring System (Chrome Extension + Instructor Dashboard)",
+  "workspaces": [
+    "shared",
+    "extension",
+    "dashboard"
+  ],
+  "scripts": {
+    "dev:extension": "npm --workspace=extension run dev",
+    "build:extension": "npm --workspace=extension run build",
+    "zip:extension": "node scripts/package-extension.mjs",
+    "dev:dashboard": "npm --workspace=dashboard run dev",
+    "build:dashboard": "npm --workspace=dashboard run build",
+    "build": "npm run build:extension && npm run zip:extension && npm run build:dashboard",
+    "typecheck": "npm --workspace=shared run typecheck && npm --workspace=extension run typecheck && npm --workspace=dashboard run typecheck"
+  }
+}
