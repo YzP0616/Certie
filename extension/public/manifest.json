@@ -23,6 +23,17 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/track/*",
+        "http://127.0.0.1/track/*",
+        "https://*.vercel.app/track/*"
+      ],
+      "js": ["trackingBridge.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "permissions": [
     "storage",
     "tabs",

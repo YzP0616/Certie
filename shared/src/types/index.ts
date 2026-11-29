@@ -58,6 +58,9 @@ export interface Certification {
   auto_terminate: boolean;
   deadline: string | null;
   status: CertificationStatus;
+  tracking_token?: string | null;
+  tracking_active?: boolean;
+  tracking_created_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -182,4 +185,16 @@ export interface LocalMonitoringState {
   pausedAt: string | null;
   totalPausedMs: number;
   lastSyncedAt: string | null;
+}
+
+export interface TrackingAssignmentPublicInfo {
+  certificationId: string;
+  title: string;
+  description: string;
+  platform: ExternalPlatform;
+  monitoringPolicy: MonitoringPolicyType;
+  violationThreshold: number;
+  autoTerminate: boolean;
+  deadline: string | null;
+  allowedDomains: string[];
 }

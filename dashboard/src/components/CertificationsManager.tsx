@@ -5,11 +5,18 @@ import { useRouter } from 'next/navigation';
 import {
   Archive,
   Award,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Edit3,
   ExternalLink,
+  Link2,
   Loader2,
   Plus,
+  PowerOff,
+  RefreshCw,
   Shield,
   Trash2,
   Users,
@@ -45,6 +52,7 @@ interface FormState {
   autoTerminate: boolean;
   deadline: string;
   status: CertificationStatus;
+  generateTrackingLink: boolean;
 }
 
 const EMPTY_FORM: FormState = {
@@ -60,6 +68,7 @@ const EMPTY_FORM: FormState = {
   autoTerminate: false,
   deadline: '',
   status: 'PUBLISHED',
+  generateTrackingLink: true,
 };
 
 export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
@@ -73,6 +82,8 @@ export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedRosterId, setExpandedRosterId] = useState<string | null>(null);
 
   const openCreate = () => {
     setForm(EMPTY_FORM);
@@ -95,6 +106,7 @@ export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
       autoTerminate: cert.auto_terminate,
       deadline: cert.deadline ? cert.deadline.slice(0, 10) : '',
       status: cert.status,
+      generateTrackingLink: Boolean(cert.tracking_token),
     });
     setError(null);
     setModalOpen(true);
@@ -154,6 +166,7 @@ export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
       autoTerminate: form.autoTerminate,
       deadline: form.deadline ? new Date(form.deadline).toISOString() : null,
       status: form.status,
+      generateTrackingLink: form.generateTrackingLink,
     };
 
     try {
@@ -206,6 +219,40 @@ export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
       await reloadFromServer();
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleTrackingAction = async (
+    id: string,
+    action: 'generate' | 'regenerate' | 'deactivate' | 'activate'
+  ) => {
+    setBusyId(id);
+    try {
+      await fetch(`/api/admin/certifications/${id}/tracking-link`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      await reloadFromServer();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const getTrackingUrl = (token: string) => {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    return `${origin}/track/${token}`;
+  };
+
+  const handleCopyTrackingUrl = async (certId: string, token: string) => {
+    const url = getTrackingUrl(token);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedId(certId);
+      setTimeout(() => setCopiedId((prev) => (prev === certId ? null : prev)), 2000);
+    } catch {
+      // Clipboard fallback
     }
   };
 
@@ -329,6 +376,159 @@ export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
                         {cert.flaggedCount}
                       </div>
                     </div>
+                  </div>
+
+                  {/* Enrollment Status Breakdown */}
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 font-medium text-slate-700">
+                          {cert.assignedCount ?? 0} Assigned
+                        </span>
+                        <span className="rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 font-medium text-blue-700">
+                          {cert.inProgressCount ?? 0} In Progress
+                        </span>
+                        <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-medium text-emerald-700">
+                          {cert.completedCount ?? 0} Completed
+                        </span>
+                      </div>
+
+                      {cert.enrollmentCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRosterId((prev) =>
+                              prev === cert.id ? null : cert.id
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-semibold"
+                        >
+                          {expandedRosterId === cert.id ? (
+                            <>
+                              Hide Students <ChevronUp className="w-3.5 h-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              View Students ({cert.enrollmentCount}){' '}
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {expandedRosterId === cert.id && cert.enrolledStudents?.length > 0 && (
+                      <ul className="max-h-36 overflow-y-auto divide-y divide-slate-200/70 bg-white rounded-lg border border-slate-200 px-2.5 text-xs">
+                        {cert.enrolledStudents.map((st) => (
+                          <li
+                            key={st.enrollmentId}
+                            className="py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate font-medium text-slate-800">
+                              {st.fullName}{' '}
+                              <span className="font-mono text-slate-500">
+                                ({st.studentId ?? '—'}
+                                {st.section ? ` • ${st.section}` : ''})
+                              </span>
+                            </span>
+                            <StatusBadge kind="enrollment" value={st.enrollmentStatus} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* Tracking Link Management */}
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                        Student Tracking Link
+                      </span>
+                      {cert.tracking_token ? (
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold border ${
+                            cert.tracking_active
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {cert.tracking_active ? 'Active' : 'Deactivated'}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">Not generated</span>
+                      )}
+                    </div>
+
+                    {cert.tracking_token ? (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={getTrackingUrl(cert.tracking_token)}
+                            className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-700"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyTrackingUrl(cert.id, cert.tracking_token!)
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3 py-1.5 shrink-0"
+                          >
+                            {copiedId === cert.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" /> Copy
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleTrackingAction(cert.id, 'regenerate')}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-2.5 py-1"
+                          >
+                            <RefreshCw className="w-3 h-3" /> Regenerate
+                          </button>
+                          {cert.tracking_active ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleTrackingAction(cert.id, 'deactivate')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold px-2.5 py-1"
+                            >
+                              <PowerOff className="w-3 h-3" /> Deactivate
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleTrackingAction(cert.id, 'activate')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold px-2.5 py-1"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> Reactivate
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleTrackingAction(cert.id, 'generate')}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2 px-3"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        Generate Tracking Link
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -617,6 +817,22 @@ export const CertificationsManager: React.FC<CertificationsManagerProps> = ({
                     })}
                   </div>
                 </div>
+              )}
+
+              {!form.id && (
+                <label className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.generateTrackingLink}
+                    onChange={(e) =>
+                      setForm({ ...form, generateTrackingLink: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded border-blue-400 text-blue-600"
+                  />
+                  <span>
+                    Generate a unique student tracking link immediately upon creation.
+                  </span>
+                </label>
               )}
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">

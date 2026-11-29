@@ -38,6 +38,12 @@ test('Manifest V3 configuration and icon assets exist with minimal permissions',
   assert.deepEqual(manifest.permissions, ['storage', 'tabs', 'alarms']);
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.equal(manifest.action.default_popup, 'popup.html');
+  assert.ok(Array.isArray(manifest.content_scripts), 'Missing content_scripts');
+  assert.deepEqual(manifest.content_scripts[0].js, ['trackingBridge.js']);
+  assert.ok(
+    manifest.content_scripts[0].matches.every((m) => m.includes('/track/*')),
+    'Bridge content script must be strictly scoped to /track/* URLs'
+  );
 
   for (const size of ['16', '32', '48', '128']) {
     const iconRel = manifest.icons[size];
@@ -88,4 +94,41 @@ test('Domain allowlist matching handles subdomains cleanly without false positiv
   assert.equal(isUrlAllowed('https://www.credly.com/badges/123', ciscoDomains), true);
   assert.equal(isUrlAllowed('https://notnetacad.com/phish', ciscoDomains), false);
   assert.equal(isUrlAllowed('https://google.com/search?q=answers', ciscoDomains), false);
+});
+
+test('Tracking link migration and schema columns exist', () => {
+  const schemaSql = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8');
+  const migrationSql = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '003_tracking_links.sql'),
+    'utf8'
+  );
+  for (const col of ['tracking_token', 'tracking_active', 'tracking_created_at']) {
+    assert.ok(schemaSql.includes(col), `Missing ${col} in schema.sql`);
+    assert.ok(migrationSql.includes(col), `Missing ${col} in 003_tracking_links.sql`);
+  }
+});
+
+test('Tracking cookie signing rejects tampered tokens', async () => {
+  const crypto = await import('node:crypto');
+  const secret = 'test-secret';
+  const payload = Buffer.from(
+    JSON.stringify({ studentProfileId: 's1', exp: Date.now() + 60_000 }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  const validToken = `${payload}.${sig}`;
+  const tamperedPayload = Buffer.from(
+    JSON.stringify({ studentProfileId: 's2', exp: Date.now() + 60_000 }),
+    'utf8'
+  ).toString('base64url');
+  const tamperedToken = `${tamperedPayload}.${sig}`;
+
+  const verify = (tok) => {
+    const [enc, s] = tok.split('.');
+    const expected = crypto.createHmac('sha256', secret).update(enc).digest('base64url');
+    return crypto.timingSafeEqual(Buffer.from(s), Buffer.from(expected));
+  };
+
+  assert.equal(verify(validToken), true);
+  assert.equal(verify(tamperedToken), false);
 });

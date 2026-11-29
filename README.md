@@ -13,6 +13,8 @@ Certie does **not** host third-party course questions, scrape protected external
 ### 1. Instructor Dashboard (`dashboard/`)
 - **Certification Management (`/admin/certifications`)**:
   - Create, publish, edit, archive, and delete external certification assignments.
+  - Generate, copy, regenerate, or deactivate unique **Student Tracking Links** (`/track/[token]`) bound to each assignment's `external_url`.
+  - View total enrolled students and live enrollment status breakdown (`Assigned`, `In Progress`, `Course Completed`) per assignment.
   - Select external platform (`CISCO_NETACAD`, `IBM_SKILLSBUILD`, `WORKATO_ACADEMY`, `OTHER`), course URL, allowed domains, deadlines, and target sections or individual students.
   - Configure monitoring policies (**Course Monitoring** vs **Assessment Monitoring**), violation thresholds, and optional auto-termination.
 - **Student Monitoring Overview (`/admin`)**:
@@ -24,7 +26,11 @@ Certie does **not** host third-party course questions, scrape protected external
   - Review student-submitted public certificate/badge URLs and uploaded certificate images or PDFs.
   - Mark evidence as **Verified** or **Rejected** with instructor verification notes while keeping `enrollment_status` (`COMPLETED`) distinct from `verification_status` (`PENDING` / `VERIFIED` / `REJECTED`).
 
-### 2. Student Portal & Chrome Extension (`extension/`)
+### 2. Student Portal, Tracking Links & Chrome Extension (`extension/`)
+- **Tracking-Link Landing Page (`/track/[token]`)**:
+  - Students open an instructor-generated tracking link, verify their identity (Student ID + Section or Supabase Account), and are automatically enrolled in `enrollments` without duplicates.
+  - Verifies that the Certie Chrome Extension is installed and communicating via a scoped `/track/*` content bridge (`trackingBridge.ts`); if missing, displays step-by-step manual installation instructions without silent installation.
+  - Requires readiness acknowledgement, initializes or resumes a `monitoring_sessions` record, notifies the extension, and redirects directly to the assignment's `external_url`.
 - **Student Identification**: Identify with Student ID, Full Name, and Section to automatically load section-assigned certifications.
 - **Assigned Certifications View**: View external platform badges, deadlines, monitoring policy rules, enrollment status, and verification feedback.
 - **Pre-Session Readiness Check**: Transparent disclosure of monitored browser activity and platform limitations before launching the course.

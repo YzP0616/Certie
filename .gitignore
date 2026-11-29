@@ -12,8 +12,9 @@ release/
 
 # Environment files
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
 
 # OS & Editor
 .DS_Store

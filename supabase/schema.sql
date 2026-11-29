@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS public.certifications (
   auto_terminate BOOLEAN NOT NULL DEFAULT false,
   deadline TIMESTAMPTZ,
   status TEXT NOT NULL DEFAULT 'PUBLISHED',
+  tracking_token TEXT UNIQUE,
+  tracking_active BOOLEAN NOT NULL DEFAULT false,
+  tracking_created_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT certifications_title_unique UNIQUE (title),
@@ -150,6 +153,9 @@ CREATE INDEX IF NOT EXISTS idx_profiles_student_id ON public.profiles(student_id
 CREATE INDEX IF NOT EXISTS idx_profiles_section ON public.profiles(section);
 CREATE INDEX IF NOT EXISTS idx_certifications_status ON public.certifications(status);
 CREATE INDEX IF NOT EXISTS idx_certifications_platform ON public.certifications(platform);
+CREATE INDEX IF NOT EXISTS idx_certifications_tracking_token
+  ON public.certifications(tracking_token)
+  WHERE tracking_token IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_enrollments_student ON public.enrollments(student_profile_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_cert ON public.enrollments(certification_id);
 CREATE INDEX IF NOT EXISTS idx_monitoring_sessions_enrollment ON public.monitoring_sessions(enrollment_id);

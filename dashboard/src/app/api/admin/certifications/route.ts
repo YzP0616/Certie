@@ -8,6 +8,7 @@ import {
 import { getInstructorSession } from '@/lib/auth';
 import { fetchInstructorCertifications } from '@/lib/queries';
 import { getSupabaseAdminClient } from '@/lib/supabaseAdmin';
+import { generateSecureTrackingToken } from '@/lib/trackingTokens';
 
 export async function GET() {
   const session = await getInstructorSession();
@@ -42,6 +43,7 @@ export async function POST(request: Request) {
       autoTerminate?: boolean;
       deadline?: string | null;
       status?: CertificationStatus;
+      generateTrackingLink?: boolean;
     };
 
     const title = body.title?.trim() ?? '';
@@ -90,6 +92,9 @@ export async function POST(request: Request) {
           policy === 'ASSESSMENT' ? Boolean(body.autoTerminate ?? true) : false,
         deadline: body.deadline || null,
         status: body.status ?? 'PUBLISHED',
+        tracking_token: body.generateTrackingLink ? generateSecureTrackingToken() : null,
+        tracking_active: Boolean(body.generateTrackingLink),
+        tracking_created_at: body.generateTrackingLink ? new Date().toISOString() : null,
       })
       .select('*')
       .single();

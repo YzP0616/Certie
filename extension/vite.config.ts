@@ -18,10 +18,14 @@ export default defineConfig({
         popup: path.resolve(__dirname, 'popup.html'),
         portal: path.resolve(__dirname, 'portal.html'),
         background: path.resolve(__dirname, 'src/background/index.ts'),
+        trackingBridge: path.resolve(__dirname, 'src/content/trackingBridge.ts'),
       },
       output: {
-        entryFileNames: (chunkInfo) =>
-          chunkInfo.name === 'background' ? 'background.js' : 'assets/[name]-[hash].js',
+        entryFileNames: (chunkInfo) => {
+          if (chunkInfo.name === 'background') return 'background.js';
+          if (chunkInfo.name === 'trackingBridge') return 'trackingBridge.js';
+          return 'assets/[name]-[hash].js';
+        },
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash].[ext]',
       },

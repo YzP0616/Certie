@@ -14,7 +14,10 @@ INSERT INTO public.certifications (
   violation_threshold,
   auto_terminate,
   deadline,
-  status
+  status,
+  tracking_token,
+  tracking_active,
+  tracking_created_at
 )
 VALUES
   (
@@ -28,7 +31,10 @@ VALUES
     10,
     false,
     now() + interval '21 days',
-    'PUBLISHED'
+    'PUBLISHED',
+    encode(gen_random_bytes(24), 'hex'),
+    true,
+    now()
   ),
   (
     'Cybersecurity Fundamentals (IBM SkillsBuild)',
@@ -41,7 +47,10 @@ VALUES
     3,
     true,
     now() + interval '14 days',
-    'PUBLISHED'
+    'PUBLISHED',
+    encode(gen_random_bytes(24), 'hex'),
+    true,
+    now()
   ),
   (
     'Automation Essentials I (Workato Academy)',
@@ -54,7 +63,10 @@ VALUES
     10,
     false,
     now() + interval '30 days',
-    'PUBLISHED'
+    'PUBLISHED',
+    encode(gen_random_bytes(24), 'hex'),
+    true,
+    now()
   )
 ON CONFLICT (title) DO UPDATE
   SET description = EXCLUDED.description,
@@ -65,4 +77,6 @@ ON CONFLICT (title) DO UPDATE
       monitoring_policy = EXCLUDED.monitoring_policy,
       violation_threshold = EXCLUDED.violation_threshold,
       auto_terminate = EXCLUDED.auto_terminate,
-      status = EXCLUDED.status;
+      status = EXCLUDED.status,
+      tracking_token = COALESCE(public.certifications.tracking_token, EXCLUDED.tracking_token),
+      tracking_created_at = COALESCE(public.certifications.tracking_created_at, EXCLUDED.tracking_created_at);

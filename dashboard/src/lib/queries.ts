@@ -4,10 +4,12 @@ import type {
   DashboardMetrics,
   Enrollment,
   EnrollmentMonitoringRow,
+  EnrollmentStatus,
   MonitoringEvent,
   MonitoringSession,
   MonitoringSessionDetail,
   Profile,
+  TrackingAssignmentPublicInfo,
 } from '@certie/shared';
 import { getSupabaseAdminClient, isDashboardSupabaseConfigured } from './supabaseAdmin';
 
@@ -19,11 +21,24 @@ export interface DashboardOverviewData {
   certifications: Certification[];
 }
 
+export interface EnrolledStudentSummary {
+  enrollmentId: string;
+  studentId: string | null;
+  fullName: string;
+  section: string | null;
+  enrollmentStatus: EnrollmentStatus;
+  assignedAt: string;
+}
+
 export interface CertificationWithCounts extends Certification {
   enrollmentCount: number;
+  assignedCount: number;
+  inProgressCount: number;
+  completedCount: number;
   verifiedCount: number;
   flaggedCount: number;
   target_sections?: string[];
+  enrolledStudents: EnrolledStudentSummary[];
 }
 
 export interface EvidenceQueueItem {
@@ -250,7 +265,23 @@ export async function fetchInstructorCertifications(
   const [certsRes, enrollmentsRes, sessionsRes, evidenceRes, studentsRes] =
     await Promise.all([
       supabase.from('certifications').select('*').order('created_at', { ascending: false }),
-      supabase.from('enrollments').select('id, certification_id'),
+      supabase
+        .from('enrollments')
+        .select(
+          `
+          id,
+          certification_id,
+          enrollment_status,
+          assigned_at,
+          student:profiles!enrollments_student_profile_id_fkey (
+            id,
+            student_id,
+            full_name,
+            section
+          )
+        `
+        )
+        .order('assigned_at', { ascending: false }),
       supabase.from('monitoring_sessions').select('certification_id, status'),
       supabase.from('completion_evidence').select('certification_id, verification_status'),
       supabase
@@ -267,21 +298,111 @@ export async function fetchInstructorCertifications(
   const sessions = sessionsRes.data ?? [];
   const evidences = evidenceRes.data ?? [];
 
-  const enriched = certs.map((c) => ({
-    ...c,
-    enrollmentCount: enrollments.filter((e) => e.certification_id === c.id).length,
-    verifiedCount: evidences.filter(
-      (ev) => ev.certification_id === c.id && ev.verification_status === 'VERIFIED'
-    ).length,
-    flaggedCount: sessions.filter(
-      (s) => s.certification_id === c.id && s.status === 'FLAGGED'
-    ).length,
-  }));
+  const enriched = certs.map((c) => {
+    const certEnrollments = enrollments.filter((e) => e.certification_id === c.id);
+    const enrolledStudents: EnrolledStudentSummary[] = certEnrollments.map((e) => {
+      const st = (Array.isArray(e.student) ? e.student[0] : e.student) as {
+        student_id: string | null;
+        full_name: string;
+        section: string | null;
+      } | null;
+      return {
+        enrollmentId: e.id,
+        studentId: st?.student_id ?? null,
+        fullName: st?.full_name ?? 'Student',
+        section: st?.section ?? null,
+        enrollmentStatus: e.enrollment_status as EnrollmentStatus,
+        assignedAt: e.assigned_at,
+      };
+    });
+
+    return {
+      ...c,
+      enrollmentCount: certEnrollments.length,
+      assignedCount: certEnrollments.filter((e) => e.enrollment_status === 'ASSIGNED').length,
+      inProgressCount: certEnrollments.filter((e) => e.enrollment_status === 'IN_PROGRESS')
+        .length,
+      completedCount: certEnrollments.filter((e) => e.enrollment_status === 'COMPLETED')
+        .length,
+      verifiedCount: evidences.filter(
+        (ev) => ev.certification_id === c.id && ev.verification_status === 'VERIFIED'
+      ).length,
+      flaggedCount: sessions.filter(
+        (s) => s.certification_id === c.id && s.status === 'FLAGGED'
+      ).length,
+      enrolledStudents,
+    };
+  });
 
   return {
     configured: true,
     certifications: enriched,
     students: (studentsRes.data ?? []) as Profile[],
+  };
+}
+
+export async function fetchTrackingAssignmentByToken(token: string): Promise<{
+  configured: boolean;
+  assignment: TrackingAssignmentPublicInfo | null;
+  reason?: string;
+}> {
+  if (!isDashboardSupabaseConfigured()) {
+    return {
+      configured: false,
+      assignment: null,
+      reason: 'Supabase credentials are not configured on the server.',
+    };
+  }
+
+  const cleanToken = token.trim();
+  if (!cleanToken) {
+    return { configured: true, assignment: null, reason: 'Invalid tracking link token.' };
+  }
+
+  const supabase = getSupabaseAdminClient();
+  const { data: cert, error } = await supabase
+    .from('certifications')
+    .select('*')
+    .eq('tracking_token', cleanToken)
+    .maybeSingle();
+
+  if (error || !cert) {
+    return {
+      configured: true,
+      assignment: null,
+      reason: 'This tracking link is invalid or no longer exists.',
+    };
+  }
+
+  if (!cert.tracking_active) {
+    return {
+      configured: true,
+      assignment: null,
+      reason: 'This tracking link has been deactivated by the instructor.',
+    };
+  }
+
+  if (cert.status !== 'PUBLISHED') {
+    return {
+      configured: true,
+      assignment: null,
+      reason: 'This certification assignment is not currently published.',
+    };
+  }
+
+  return {
+    configured: true,
+    assignment: {
+      certificationId: cert.id,
+      title: cert.title,
+      description: cert.description,
+      platform: cert.platform,
+      monitoringPolicy: cert.monitoring_policy,
+      violationThreshold: cert.violation_threshold,
+      autoTerminate: cert.auto_terminate,
+      deadline: cert.deadline,
+      allowedDomains: cert.allowed_domains ?? [],
+    },
   };
 }
 

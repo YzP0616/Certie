@@ -1,6 +1,11 @@
 import {
   isUrlAllowedForDomains,
+  type Certification,
+  type Enrollment,
+  type MonitoringEvent,
   type MonitoringEventType,
+  type MonitoringSession,
+  type Profile,
 } from '@certie/shared';
 import {
   computeElapsedSeconds,
@@ -8,15 +13,28 @@ import {
   flushMonitoringQueue,
 } from '../monitoring/eventQueue';
 import {
+  EMPTY_MONITORING_STATE,
   getMonitoringState,
   setIgnoreBlurUntil,
+  setMonitoringState,
   updateMonitoringState,
 } from '../services/storage';
 
 const PORTAL_PAGE_PREFIX = chrome.runtime.getURL('portal.html');
 const SYNC_ALARM_NAME = 'certie-sync-alarm';
 
+export interface TrackingStartPayload {
+  student: Profile;
+  enrollment: Enrollment;
+  certification: Certification;
+  session: MonitoringSession;
+  events: MonitoringEvent[];
+  redirectCurrentTab?: boolean;
+}
+
 export type BackgroundMessage =
+  | { type: 'CERTIE_PING' }
+  | { type: 'CERTIE_START_FROM_TRACKING'; payload: TrackingStartPayload }
   | { type: 'CERTIE_OPEN_PORTAL' }
   | { type: 'CERTIE_REGISTER_PORTAL_TAB' }
   | { type: 'CERTIE_LAUNCH_COURSE'; url: string; requireFullscreen: boolean }
@@ -220,7 +238,76 @@ chrome.windows.onBoundsChanged.addListener(async (win) => {
   }
 });
 
+async function startSessionFromTracking(
+  payload: TrackingStartPayload,
+  senderTab?: chrome.tabs.Tab
+): Promise<{ ok: boolean; error?: string }> {
+  if (!payload?.session || !payload?.certification || !payload?.enrollment || !payload?.student) {
+    return { ok: false, error: 'Incomplete tracking session payload.' };
+  }
+
+  const requireFullscreen = payload.certification.monitoring_policy === 'ASSESSMENT';
+  const targetTabId = senderTab?.id ?? null;
+  const targetWindowId = senderTab?.windowId ?? null;
+
+  await setIgnoreBlurUntil(Date.now() + 1800);
+
+  const prev = await getMonitoringState();
+  await setMonitoringState({
+    ...EMPTY_MONITORING_STATE,
+    student: payload.student,
+    activeSession: payload.session,
+    activeEnrollment: payload.enrollment,
+    activeCertification: payload.certification,
+    events: payload.events ?? [],
+    queuedEvents: prev.queuedEvents.filter((q) => q.sessionId === payload.session.id),
+    courseTabId: targetTabId,
+    portalTabId: prev.portalTabId,
+    windowId: targetWindowId,
+    requireFullscreen,
+    pausedAt: null,
+    totalPausedMs: 0,
+    lastSyncedAt: new Date().toISOString(),
+  });
+
+  if (requireFullscreen && targetWindowId !== null) {
+    try {
+      await chrome.windows.update(targetWindowId, { state: 'fullscreen' });
+    } catch {
+      // Non-fatal if browser denies window fullscreen
+    }
+  }
+
+  await enqueueMonitoringEvent({
+    eventType: 'ALLOWED_DOMAIN_VISIT',
+    description: 'Redirected to assigned external certification platform via tracking link.',
+    targetUrl: payload.certification.external_url,
+    forceViolation: false,
+  });
+
+  if (payload.redirectCurrentTab && targetTabId !== null) {
+    await chrome.tabs.update(targetTabId, { url: payload.certification.external_url });
+  }
+
+  return { ok: true };
+}
+
 chrome.runtime.onMessage.addListener((message: BackgroundMessage, sender, sendResponse) => {
+  if (message.type === 'CERTIE_PING') {
+    sendResponse({
+      ok: true,
+      version: chrome.runtime.getManifest().version,
+    });
+    return false;
+  }
+
+  if (message.type === 'CERTIE_START_FROM_TRACKING') {
+    startSessionFromTracking(message.payload, sender.tab)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
   if (message.type === 'CERTIE_OPEN_PORTAL') {
     openOrFocusPortalTab()
       .then(() => sendResponse({ ok: true }))
