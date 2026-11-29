@@ -63,6 +63,7 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
   const [verificationFilter, setVerificationFilter] = useState<
     VerificationStatus | 'NONE' | ''
   >('');
+  const [onlyWithViolations, setOnlyWithViolations] = useState(false);
 
   const uniqueSections = useMemo(() => {
     const set = new Set<string>();
@@ -93,12 +94,26 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
       ) {
         return false;
       }
+      if (onlyWithViolations && r.totalViolations === 0) return false;
       return true;
     });
-  }, [rows, search, sectionFilter, certFilter, enrollmentFilter, verificationFilter]);
+  }, [
+    rows,
+    search,
+    sectionFilter,
+    certFilter,
+    enrollmentFilter,
+    verificationFilter,
+    onlyWithViolations,
+  ]);
 
   const hasFilters = Boolean(
-    search || sectionFilter || certFilter || enrollmentFilter || verificationFilter
+    search ||
+      sectionFilter ||
+      certFilter ||
+      enrollmentFilter ||
+      verificationFilter ||
+      onlyWithViolations
   );
 
   const clearFilters = () => {
@@ -107,6 +122,7 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
     setCertFilter('');
     setEnrollmentFilter('');
     setVerificationFilter('');
+    setOnlyWithViolations(false);
   };
 
   const handleRefresh = async () => {
@@ -306,11 +322,22 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-          <span>
-            Showing <strong>{filteredRows.length}</strong> of{' '}
-            <strong>{rows.length}</strong> student enrollments
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 pt-1">
+          <div className="flex items-center gap-4">
+            <span>
+              Showing <strong>{filteredRows.length}</strong> of{' '}
+              <strong>{rows.length}</strong> student enrollments
+            </span>
+            <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyWithViolations}
+                onChange={(e) => setOnlyWithViolations(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              Only show enrollments with violations
+            </label>
+          </div>
           {hasFilters && (
             <button
               type="button"
@@ -391,13 +418,17 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
                     </td>
                     <td className="py-3.5 px-4">
                       <span
-                        className={`inline-flex items-center font-semibold text-xs px-2 py-0.5 rounded-md ${
+                        className={`inline-flex items-center gap-1 font-semibold text-xs px-2.5 py-0.5 rounded-full border ${
                           row.totalViolations > 0
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-slate-100 text-slate-600'
+                            ? 'bg-red-50 text-red-700 border-red-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
                         }`}
                       >
-                        {row.totalViolations}
+                        {row.totalViolations > 0
+                          ? `${row.totalViolations} Violation${
+                              row.totalViolations === 1 ? '' : 's'
+                            }`
+                          : '0'}
                       </span>
                     </td>
                     <td className="py-3.5 px-4">

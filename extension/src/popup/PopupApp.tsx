@@ -125,6 +125,7 @@ export const PopupApp: React.FC = () => {
   const cert = state.activeCertification;
   const isOngoing =
     session && (session.status === 'ACTIVE' || session.status === 'PAUSED' || session.status === 'READY');
+  const isFlagged = session && session.status === 'FLAGGED';
 
   return (
     <div className="w-[380px] bg-slate-50 text-slate-900">
@@ -182,16 +183,33 @@ export const PopupApp: React.FC = () => {
                 </span>
                 <span
                   className={`font-semibold ${
-                    session.violation_count > 0 ? 'text-amber-700' : 'text-slate-700'
+                    session.violation_count > 0 ? 'text-red-700' : 'text-slate-700'
                   }`}
                 >
                   {session.violation_count}
                   {cert.auto_terminate ? ` / ${cert.violation_threshold}` : ''}
                 </span>
               </div>
-              {state.queuedEvents.length > 0 && (
-                <div className="text-[11px] text-amber-700 font-medium pt-1 border-t border-slate-200">
-                  {state.queuedEvents.length} event(s) queued for sync
+              <div className="flex justify-between">
+                <span className="text-slate-500">URLs Logged</span>
+                <span className="font-semibold text-slate-800">
+                  {session.urls_visited.length}
+                </span>
+              </div>
+              {state.queuedEvents.length > 0 ? (
+                <div className="flex items-center justify-between text-[11px] text-amber-700 font-medium pt-1 border-t border-slate-200">
+                  <span>{state.queuedEvents.length} event(s) pending sync</span>
+                  <button
+                    type="button"
+                    onClick={() => void flushMonitoringQueue()}
+                    className="underline font-semibold"
+                  >
+                    Sync now
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[11px] text-emerald-700 font-medium pt-1 border-t border-slate-200">
+                  Synced with backend
                 </div>
               )}
             </div>
@@ -223,6 +241,32 @@ export const PopupApp: React.FC = () => {
             >
               <Square className="w-3 h-3 fill-current" />
               {ending ? 'Ending Session...' : 'End Monitoring Session'}
+            </button>
+          </div>
+        ) : isFlagged && session && cert ? (
+          <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-red-600">
+                  Session Flagged
+                </p>
+                <h2 className="text-sm font-bold text-slate-900 mt-0.5 leading-snug">
+                  {cert.title}
+                </h2>
+              </div>
+              <StatusBadge kind="session" value={session.status} />
+            </div>
+            <p className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg p-2.5">
+              {session.termination_reason ||
+                `Assessment Monitoring recorded ${session.violation_count} violations.`}
+            </p>
+            <button
+              type="button"
+              onClick={openPortal}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2 px-3"
+            >
+              Open Student Portal
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         ) : (

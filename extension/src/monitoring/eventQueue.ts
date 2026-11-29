@@ -125,23 +125,35 @@ async function processMonitoringEvent(params: RecordEventParams): Promise<Record
     }
   }
 
-  // Deduplicate rapid correlated events
-  if (isViolation) {
+  // Deduplicate rapid correlated focus/tab/blur/fullscreen events without swallowing
+  // distinct off-domain URL navigations like opening ChatGPT right after a tab switch.
+  if (
+    params.eventType === 'OFF_DOMAIN_NAVIGATION' ||
+    params.eventType === 'ALLOWED_DOMAIN_VISIT' ||
+    params.eventType === 'URL_NAVIGATION'
+  ) {
+    const lastUrlTs = await getLastUrlLogTimestamp();
+    const lastMatchingUrl = [...state.events]
+      .reverse()
+      .find(
+        (e) =>
+          e.event_type === params.eventType &&
+          e.target_url === (params.targetUrl ?? null)
+      );
+    if (
+      lastMatchingUrl &&
+      now - Date.parse(lastMatchingUrl.occurred_at) < URL_LOG_COOLDOWN_MS &&
+      now - lastUrlTs < URL_LOG_COOLDOWN_MS
+    ) {
+      return { recorded: false, flagged: false, reason: 'Duplicate URL navigation', state };
+    }
+    await setLastUrlLogTimestamp(now);
+  } else if (isViolation) {
     const lastTs = await getLastViolationTimestamp();
     if (now - lastTs < VIOLATION_COOLDOWN_MS) {
       return { recorded: false, flagged: false, reason: 'Violation cooldown', state };
     }
     await setLastViolationTimestamp(now);
-  } else if (
-    params.eventType === 'ALLOWED_DOMAIN_VISIT' ||
-    params.eventType === 'URL_NAVIGATION'
-  ) {
-    const lastUrlTs = await getLastUrlLogTimestamp();
-    const lastUrl = state.events[state.events.length - 1]?.target_url;
-    if (now - lastUrlTs < URL_LOG_COOLDOWN_MS && lastUrl === (params.targetUrl ?? null)) {
-      return { recorded: false, flagged: false, reason: 'Duplicate URL navigation', state };
-    }
-    await setLastUrlLogTimestamp(now);
   }
 
   const occurredAt = new Date(now).toISOString();

@@ -562,10 +562,10 @@ export const TrackingLandingClient: React.FC<TrackingLandingClientProps> = ({
                 {isAssessment ? 'Assessment Monitoring Rules:' : 'Course Monitoring Rules:'}
               </strong>{' '}
               {isAssessment
-                ? `Tab switches, off-domain navigation, window focus loss, and fullscreen exits are logged as violations (threshold: ${assignment.violationThreshold}${
+                ? `Browser window fullscreen is required on launch. Tab switches, off-domain navigation, window focus loss, and fullscreen exits are logged as violations (threshold: ${assignment.violationThreshold}${
                     assignment.autoTerminate ? ', auto-terminates at threshold' : ''
                   }).`
-                : 'Tab switches and visited course URLs are logged for time-on-task and instructor review without auto-terminating your learning session for ordinary tab switches.'}
+                : 'Standard window mode (fullscreen not required). Ordinary tab switches and visited course URLs are logged for instructor review, while off-domain visits (e.g., external AI/search tools) are flagged as violations without auto-terminating your session.'}
             </div>
           </div>
 

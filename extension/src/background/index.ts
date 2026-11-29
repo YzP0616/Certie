@@ -81,12 +81,51 @@ async function openOrFocusPortalTab(): Promise<void> {
   }));
 }
 
+async function checkFullscreenIntegrity(windowId: number | null): Promise<void> {
+  if (windowId === null) return;
+  const state = await getMonitoringState();
+  const session = state.activeSession;
+  if (
+    !session ||
+    session.status !== 'ACTIVE' ||
+    !state.requireFullscreen ||
+    state.windowId !== windowId
+  ) {
+    return;
+  }
+
+  try {
+    const win = await chrome.windows.get(windowId);
+    if (win.state && win.state !== 'fullscreen') {
+      await enqueueMonitoringEvent({
+        eventType: 'FULLSCREEN_EXIT',
+        description:
+          'Browser window exited required fullscreen mode during assessment monitoring.',
+        forceViolation: true,
+      });
+    }
+  } catch {
+    // Window closed
+  }
+}
+
+async function ensureWindowFullscreen(windowId: number): Promise<void> {
+  try {
+    await chrome.windows.update(windowId, { state: 'fullscreen' });
+  } catch {
+    // Retry once shortly after tab update finishes
+    setTimeout(() => {
+      chrome.windows.update(windowId, { state: 'fullscreen' }).catch(() => {});
+    }, 350);
+  }
+}
+
 async function launchExternalCourseTab(
   url: string,
   requireFullscreen: boolean,
   senderTab?: chrome.tabs.Tab
 ): Promise<{ tabId: number | null; windowId: number | null }> {
-  await setIgnoreBlurUntil(Date.now() + 1500);
+  await setIgnoreBlurUntil(Date.now() + 2000);
 
   const windowId = senderTab?.windowId ?? undefined;
   const created = await chrome.tabs.create({
@@ -95,21 +134,16 @@ async function launchExternalCourseTab(
     windowId,
   });
 
-  if (requireFullscreen && (created.windowId ?? windowId) !== undefined) {
-    try {
-      await chrome.windows.update((created.windowId ?? windowId)!, {
-        state: 'fullscreen',
-      });
-    } catch {
-      // Window fullscreen may fail in headless/restricted environments
-    }
+  const resolvedWindowId = created.windowId ?? windowId ?? null;
+  if (requireFullscreen && resolvedWindowId !== null) {
+    await ensureWindowFullscreen(resolvedWindowId);
   }
 
   await updateMonitoringState((prev) => ({
     ...prev,
     portalTabId: senderTab?.id ?? prev.portalTabId,
     courseTabId: created.id ?? null,
-    windowId: created.windowId ?? windowId ?? null,
+    windowId: resolvedWindowId,
     requireFullscreen,
   }));
 
@@ -122,7 +156,7 @@ async function launchExternalCourseTab(
 
   return {
     tabId: created.id ?? null,
-    windowId: created.windowId ?? windowId ?? null,
+    windowId: resolvedWindowId,
   };
 }
 
@@ -132,6 +166,10 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   const session = state.activeSession;
   const cert = state.activeCertification;
   if (!session || !cert || session.status !== 'ACTIVE') return;
+
+  if (state.requireFullscreen) {
+    await checkFullscreenIntegrity(state.windowId);
+  }
 
   // Switching between the Certie Portal tab and the Course tab is permitted
   if (
@@ -204,6 +242,10 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   const session = state.activeSession;
   if (!session || session.status !== 'ACTIVE' || state.windowId === null) return;
 
+  if (state.requireFullscreen) {
+    await checkFullscreenIntegrity(state.windowId);
+  }
+
   if (windowId === chrome.windows.WINDOW_ID_NONE || windowId !== state.windowId) {
     await enqueueMonitoringEvent({
       eventType: 'WINDOW_BLUR',
@@ -217,31 +259,15 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 
 // Detect window fullscreen exit in Assessment Monitoring without injecting into third-party pages
 chrome.windows.onBoundsChanged.addListener(async (win) => {
-  const state = await getMonitoringState();
-  const session = state.activeSession;
-  if (
-    !session ||
-    session.status !== 'ACTIVE' ||
-    !state.requireFullscreen ||
-    state.windowId === null ||
-    win.id !== state.windowId
-  ) {
-    return;
-  }
-
-  if (win.state && win.state !== 'fullscreen') {
-    await enqueueMonitoringEvent({
-      eventType: 'FULLSCREEN_EXIT',
-      description: 'Browser window exited required fullscreen mode during assessment monitoring.',
-      forceViolation: true,
-    });
+  if (win.id !== undefined) {
+    await checkFullscreenIntegrity(win.id);
   }
 });
 
 async function startSessionFromTracking(
   payload: TrackingStartPayload,
   senderTab?: chrome.tabs.Tab
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; redirected?: boolean; error?: string }> {
   if (!payload?.session || !payload?.certification || !payload?.enrollment || !payload?.student) {
     return { ok: false, error: 'Incomplete tracking session payload.' };
   }
@@ -250,7 +276,7 @@ async function startSessionFromTracking(
   const targetTabId = senderTab?.id ?? null;
   const targetWindowId = senderTab?.windowId ?? null;
 
-  await setIgnoreBlurUntil(Date.now() + 1800);
+  await setIgnoreBlurUntil(Date.now() + 2500);
 
   const prev = await getMonitoringState();
   await setMonitoringState({
@@ -270,14 +296,6 @@ async function startSessionFromTracking(
     lastSyncedAt: new Date().toISOString(),
   });
 
-  if (requireFullscreen && targetWindowId !== null) {
-    try {
-      await chrome.windows.update(targetWindowId, { state: 'fullscreen' });
-    } catch {
-      // Non-fatal if browser denies window fullscreen
-    }
-  }
-
   await enqueueMonitoringEvent({
     eventType: 'ALLOWED_DOMAIN_VISIT',
     description: 'Redirected to assigned external certification platform via tracking link.',
@@ -285,11 +303,17 @@ async function startSessionFromTracking(
     forceViolation: false,
   });
 
+  let redirected = false;
   if (payload.redirectCurrentTab && targetTabId !== null) {
     await chrome.tabs.update(targetTabId, { url: payload.certification.external_url });
+    redirected = true;
   }
 
-  return { ok: true };
+  if (requireFullscreen && targetWindowId !== null) {
+    await ensureWindowFullscreen(targetWindowId);
+  }
+
+  return { ok: true, redirected };
 }
 
 chrome.runtime.onMessage.addListener((message: BackgroundMessage, sender, sendResponse) => {
