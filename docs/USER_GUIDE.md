@@ -49,7 +49,7 @@ Welcome to **Certie: Online Certification Monitoring System** (*Secure. Monitor.
      3. Click **Enter Academic Demo Dashboard**.
 3. Upon successful sign-in, Certie sets a secure HTTP-only session cookie and redirects you to **`/admin`**.
 
-> *[Screenshot Placeholder: Instructor Sign-In Page (`/`) showing Supabase Auth and Demo PIN tabs]*
+> ![Certie Instructor Sign-In Page](images/instructor-login.png)
 
 ---
 
@@ -86,7 +86,7 @@ Once signed in, the left sidebar provides three main sections:
 4. Click **Create Assignment**.
 5. **What happens next:** Certie saves the assignment in Supabase `certifications`, automatically creates `ASSIGNED` rows in `enrollments` for matching students/sections, generates a secure `tracking_token` if selected, and displays the new card on `/admin/certifications`.
 
-> *[Screenshot Placeholder: Create Certification Assignment Modal on `/admin/certifications`]*
+> ![Create Certification Assignment Modal](images/instructor-create-modal.png)
 
 *(To update an existing assignment later, click **Edit**, **Publish**, **Archive**, or **Delete** at the bottom of its card.)*
 
@@ -100,7 +100,7 @@ On any certification card in **Certifications** (`/admin/certifications`), look 
 3. **Regenerate:** Click **Regenerate** to create a brand-new token and immediately invalidate the old link (helpful if a link leaked).
 4. **Deactivate / Reactivate:** Click **Deactivate** to temporarily pause new enrollments/launches via that link (`Active` badge switches to `Deactivated`), or **Reactivate** to re-enable it.
 
-> *[Screenshot Placeholder: Certification Card showing Student Tracking Link, Copy/Regenerate/Deactivate controls, and Enrollment Status Breakdown]*
+> ![External Certification Assignments and Tracking Link Controls](images/instructor-tracking-link.png)
 
 ---
 
@@ -120,7 +120,7 @@ On any certification card in **Certifications** (`/admin/certifications`), look 
    - Check **Only show enrollments with violations** to immediately isolate students with recorded violations (even in `Course Monitoring` mode).
 4. Click **Refresh Records** to pull the latest telemetry from Supabase.
 
-> *[Screenshot Placeholder: Student Monitoring Overview Table on `/admin`]*
+> ![Student Monitoring Overview Table on /admin](images/instructor-monitoring.png)
 
 ---
 
@@ -150,7 +150,7 @@ Instructors can verify evidence either directly at the bottom of a **Monitoring 
 5. Click **Mark as Verified** or **Reject Evidence**.
 6. **What happens next:** Certie updates `completion_evidence.verification_status` (`VERIFIED` or `REJECTED`), records `verified_at`, and displays your note to the student inside the Certie Chrome Extension.
 
-> *[Screenshot Placeholder: Completion Evidence Review Card showing Certificate Preview, Verification Notes, Reject Evidence, and Mark as Verified buttons]*
+> ![Completion Evidence Verification Queue on /admin/evidence](images/instructor-evidence.png)
 
 ---
 
@@ -228,6 +228,9 @@ Certie starts your monitoring session in the database, sends the session details
 4. You can click the pinned **Certie** icon in Chrome's top-right toolbar at any time to view your live monitored timer, violation count, sync status, **Course Tab**, **Portal**, or **End Monitoring Session**.
 
 ![Certie Chrome Extension Popup](images/extension-popup.png)
+
+> ![Student Portal Sign-In Screen](images/student-login.png)
+> ![Student Assigned External Certifications View](images/student-assigned-courses.png)
 
 5. If you finish for the day or complete the course, click **End Monitoring Session** (or **Pause Session** inside the **Student Certification Portal**) so monitoring stops.
 
