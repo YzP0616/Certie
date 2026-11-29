@@ -1,143 +1,327 @@
-import type { ViolationType } from '@certie/shared';
-import { enqueueCentralViolation } from '../monitoring/violationManager';
-import { getExamState, updateExamState } from '../services/storage';
+import {
+  isUrlAllowedForDomains,
+  type MonitoringEventType,
+} from '@certie/shared';
+import {
+  computeElapsedSeconds,
+  enqueueMonitoringEvent,
+  flushMonitoringQueue,
+} from '../monitoring/eventQueue';
+import {
+  getMonitoringState,
+  setIgnoreBlurUntil,
+  updateMonitoringState,
+} from '../services/storage';
 
-const EXAM_PAGE_PREFIX = chrome.runtime.getURL('exam.html');
+const PORTAL_PAGE_PREFIX = chrome.runtime.getURL('portal.html');
+const SYNC_ALARM_NAME = 'certie-sync-alarm';
 
 export type BackgroundMessage =
-  | { type: 'CERTIE_REGISTER_EXAM_TAB' }
+  | { type: 'CERTIE_OPEN_PORTAL' }
+  | { type: 'CERTIE_REGISTER_PORTAL_TAB' }
+  | { type: 'CERTIE_LAUNCH_COURSE'; url: string; requireFullscreen: boolean }
+  | { type: 'CERTIE_FOCUS_COURSE_TAB' }
+  | { type: 'CERTIE_RESTORE_FULLSCREEN' }
   | {
-      type: 'CERTIE_REPORT_VIOLATION';
-      violationType: ViolationType;
+      type: 'CERTIE_RECORD_EVENT';
+      eventType: MonitoringEventType;
       description?: string;
+      targetUrl?: string | null;
+      forceViolation?: boolean;
     }
-  | { type: 'CERTIE_OPEN_OR_FOCUS_EXAM'; forceEntry?: boolean };
+  | { type: 'CERTIE_FLUSH_QUEUE' };
 
-async function openOrFocusExamTab(forceEntry = false): Promise<void> {
-  const state = await getExamState();
-  const targetUrl = forceEntry ? `${EXAM_PAGE_PREFIX}?view=entry` : EXAM_PAGE_PREFIX;
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create(SYNC_ALARM_NAME, { periodInMinutes: 1 });
+});
 
-  if (!forceEntry && state && (state.status === 'READY' || state.status === 'IN_PROGRESS')) {
-    if (state.examTabId !== null) {
-      try {
-        const tab = await chrome.tabs.get(state.examTabId);
-        if (tab && tab.id !== undefined) {
-          await chrome.tabs.update(tab.id, { active: true });
-          if (tab.windowId !== undefined) {
-            await chrome.windows.update(tab.windowId, { focused: true });
-          }
-          return;
-        }
-      } catch {
-        // Tab was closed; open a fresh exam tab that restores persisted state
-      }
-    }
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create(SYNC_ALARM_NAME, { periodInMinutes: 1 });
+  void flushMonitoringQueue();
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SYNC_ALARM_NAME) {
+    void flushMonitoringQueue();
   }
+});
 
-  // Check if any existing tab already has exam.html open
-  const existingTabs = await chrome.tabs.query({ url: `${EXAM_PAGE_PREFIX}*` });
-  if (existingTabs.length > 0 && existingTabs[0].id !== undefined) {
-    const tab = existingTabs[0];
-    if (forceEntry) {
-      await chrome.tabs.update(tab.id!, { url: targetUrl, active: true });
-    } else {
-      await chrome.tabs.update(tab.id!, { active: true });
-    }
-    if (tab.windowId !== undefined) {
-      await chrome.windows.update(tab.windowId, { focused: true });
+async function openOrFocusPortalTab(): Promise<void> {
+  const existing = await chrome.tabs.query({ url: `${PORTAL_PAGE_PREFIX}*` });
+  if (existing.length > 0 && existing[0].id !== undefined) {
+    await chrome.tabs.update(existing[0].id, { active: true });
+    if (existing[0].windowId !== undefined) {
+      await chrome.windows.update(existing[0].windowId, { focused: true });
     }
     return;
   }
-
-  const created = await chrome.tabs.create({ url: targetUrl, active: true });
-  if (created.id !== undefined && state && (state.status === 'READY' || state.status === 'IN_PROGRESS')) {
-    await updateExamState((prev) =>
-      prev
-        ? {
-            ...prev,
-            examTabId: created.id ?? null,
-            examWindowId: created.windowId ?? null,
-          }
-        : null
-    );
-  }
+  const created = await chrome.tabs.create({ url: PORTAL_PAGE_PREFIX, active: true });
+  await updateMonitoringState((prev) => ({
+    ...prev,
+    portalTabId: created.id ?? prev.portalTabId,
+    windowId: created.windowId ?? prev.windowId,
+  }));
 }
 
-// Monitor tab switches ONLY during an active IN_PROGRESS examination
+async function launchExternalCourseTab(
+  url: string,
+  requireFullscreen: boolean,
+  senderTab?: chrome.tabs.Tab
+): Promise<{ tabId: number | null; windowId: number | null }> {
+  await setIgnoreBlurUntil(Date.now() + 1500);
+
+  const windowId = senderTab?.windowId ?? undefined;
+  const created = await chrome.tabs.create({
+    url,
+    active: true,
+    windowId,
+  });
+
+  if (requireFullscreen && (created.windowId ?? windowId) !== undefined) {
+    try {
+      await chrome.windows.update((created.windowId ?? windowId)!, {
+        state: 'fullscreen',
+      });
+    } catch {
+      // Window fullscreen may fail in headless/restricted environments
+    }
+  }
+
+  await updateMonitoringState((prev) => ({
+    ...prev,
+    portalTabId: senderTab?.id ?? prev.portalTabId,
+    courseTabId: created.id ?? null,
+    windowId: created.windowId ?? windowId ?? null,
+    requireFullscreen,
+  }));
+
+  await enqueueMonitoringEvent({
+    eventType: 'ALLOWED_DOMAIN_VISIT',
+    description: `Opened assigned external course URL.`,
+    targetUrl: url,
+    forceViolation: false,
+  });
+
+  return {
+    tabId: created.id ?? null,
+    windowId: created.windowId ?? windowId ?? null,
+  };
+}
+
+// Track tab switches during ACTIVE external certification monitoring
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
-  const state = await getExamState();
-  if (!state || state.status !== 'IN_PROGRESS' || state.examTabId === null) {
+  const state = await getMonitoringState();
+  const session = state.activeSession;
+  const cert = state.activeCertification;
+  if (!session || !cert || session.status !== 'ACTIVE') return;
+
+  // Switching between the Certie Portal tab and the Course tab is permitted
+  if (
+    activeInfo.tabId === state.courseTabId ||
+    activeInfo.tabId === state.portalTabId
+  ) {
     return;
   }
 
-  if (activeInfo.tabId !== state.examTabId) {
-    await enqueueCentralViolation(
-      'TAB_SWITCH',
-      'Student activated another browser tab during an active examination.'
-    );
+  try {
+    const tab = await chrome.tabs.get(activeInfo.tabId);
+    const url = tab.url ?? '';
+    if (url.startsWith(PORTAL_PAGE_PREFIX)) return;
+
+    if (url && isUrlAllowedForDomains(url, cert.allowed_domains)) {
+      // Allowed external course domain (e.g., course opened a sub-module or Credly tab)
+      await enqueueMonitoringEvent({
+        eventType: 'ALLOWED_DOMAIN_VISIT',
+        description: 'Switched to a tab within an approved learning domain.',
+        targetUrl: url,
+        forceViolation: false,
+      });
+      return;
+    }
+
+    await enqueueMonitoringEvent({
+      eventType: 'TAB_SWITCH',
+      description:
+        session.policy_snapshot === 'COURSE'
+          ? 'Student switched to another browser tab (logged under Course Monitoring).'
+          : 'Student switched away from the monitored assessment tab.',
+      targetUrl: url || null,
+    });
+  } catch {
+    await enqueueMonitoringEvent({
+      eventType: 'TAB_SWITCH',
+      description: 'Student switched away from the monitored course tab.',
+    });
   }
 });
 
-// Monitor if the student navigates the exam tab away from the extension URL
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+// Track external URLs visited & detect off-domain navigation during ACTIVE monitoring
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (!changeInfo.url) return;
-  const state = await getExamState();
-  if (!state || state.status !== 'IN_PROGRESS' || state.examTabId !== tabId) {
-    return;
-  }
+  const url = changeInfo.url;
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return;
 
-  if (!changeInfo.url.startsWith(EXAM_PAGE_PREFIX)) {
-    await enqueueCentralViolation(
-      'TAB_SWITCH',
-      'Student navigated the examination tab away from the active assessment.'
-    );
+  const state = await getMonitoringState();
+  const session = state.activeSession;
+  const cert = state.activeCertification;
+  if (!session || !cert || session.status !== 'ACTIVE') return;
+
+  const isMonitoredTab = tabId === state.courseTabId || tab.active;
+  if (!isMonitoredTab) return;
+
+  const allowed = isUrlAllowedForDomains(url, cert.allowed_domains);
+  await enqueueMonitoringEvent({
+    eventType: allowed ? 'ALLOWED_DOMAIN_VISIT' : 'OFF_DOMAIN_NAVIGATION',
+    description: allowed
+      ? 'Navigated within an approved course/certification domain.'
+      : 'Navigated to a URL outside the assigned course and allowed domains.',
+    targetUrl: url,
+    forceViolation: !allowed,
+  });
+});
+
+// Track browser window focus loss during ACTIVE monitoring
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  const state = await getMonitoringState();
+  const session = state.activeSession;
+  if (!session || session.status !== 'ACTIVE' || state.windowId === null) return;
+
+  if (windowId === chrome.windows.WINDOW_ID_NONE || windowId !== state.windowId) {
+    await enqueueMonitoringEvent({
+      eventType: 'WINDOW_BLUR',
+      description:
+        session.policy_snapshot === 'COURSE'
+          ? 'Browser window lost focus during Course Monitoring.'
+          : 'Monitored browser window lost focus during Assessment Monitoring.',
+    });
   }
 });
 
-// Monitor browser window focus loss ONLY during an active IN_PROGRESS examination
-chrome.windows.onFocusChanged.addListener(async (windowId) => {
-  const state = await getExamState();
-  if (!state || state.status !== 'IN_PROGRESS' || state.examWindowId === null) {
+// Detect window fullscreen exit in Assessment Monitoring without injecting into third-party pages
+chrome.windows.onBoundsChanged.addListener(async (win) => {
+  const state = await getMonitoringState();
+  const session = state.activeSession;
+  if (
+    !session ||
+    session.status !== 'ACTIVE' ||
+    !state.requireFullscreen ||
+    state.windowId === null ||
+    win.id !== state.windowId
+  ) {
     return;
   }
 
-  if (windowId === chrome.windows.WINDOW_ID_NONE || windowId !== state.examWindowId) {
-    await enqueueCentralViolation(
-      'WINDOW_BLUR',
-      'Examination browser window lost focus during an active assessment.'
-    );
+  if (win.state && win.state !== 'fullscreen') {
+    await enqueueMonitoringEvent({
+      eventType: 'FULLSCREEN_EXIT',
+      description: 'Browser window exited required fullscreen mode during assessment monitoring.',
+      forceViolation: true,
+    });
   }
 });
 
 chrome.runtime.onMessage.addListener((message: BackgroundMessage, sender, sendResponse) => {
-  if (message.type === 'CERTIE_REGISTER_EXAM_TAB') {
-    const tabId = sender.tab?.id ?? null;
-    const windowId = sender.tab?.windowId ?? null;
-    updateExamState((prev) =>
-      prev
-        ? {
-            ...prev,
-            examTabId: tabId,
-            examWindowId: windowId,
-          }
-        : null
-    )
-      .then(() => sendResponse({ ok: true, tabId, windowId }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
-    return true;
-  }
-
-  if (message.type === 'CERTIE_REPORT_VIOLATION') {
-    enqueueCentralViolation(message.violationType, message.description)
-      .then((outcome) => sendResponse(outcome))
-      .catch((err) => sendResponse({ recorded: false, terminated: false, error: String(err) }));
-    return true;
-  }
-
-  if (message.type === 'CERTIE_OPEN_OR_FOCUS_EXAM') {
-    openOrFocusExamTab(Boolean(message.forceEntry))
+  if (message.type === 'CERTIE_OPEN_PORTAL') {
+    openOrFocusPortalTab()
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === 'CERTIE_REGISTER_PORTAL_TAB') {
+    updateMonitoringState((prev) => ({
+      ...prev,
+      portalTabId: sender.tab?.id ?? prev.portalTabId,
+      windowId: sender.tab?.windowId ?? prev.windowId,
+    }))
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === 'CERTIE_LAUNCH_COURSE') {
+    launchExternalCourseTab(message.url, message.requireFullscreen, sender.tab)
+      .then((res) => sendResponse({ ok: true, ...res }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === 'CERTIE_FOCUS_COURSE_TAB') {
+    getMonitoringState()
+      .then(async (state) => {
+        if (state.courseTabId !== null) {
+          try {
+            const tab = await chrome.tabs.get(state.courseTabId);
+            if (tab.id !== undefined) {
+              await chrome.tabs.update(tab.id, { active: true });
+              if (tab.windowId !== undefined) {
+                await chrome.windows.update(tab.windowId, { focused: true });
+              }
+              return { ok: true };
+            }
+          } catch {
+            // Course tab was closed; reopen if activeCertification exists
+          }
+        }
+        if (state.activeCertification?.external_url) {
+          await launchExternalCourseTab(
+            state.activeCertification.external_url,
+            state.requireFullscreen
+          );
+        }
+        return { ok: true };
+      })
+      .then((r) => sendResponse(r))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === 'CERTIE_RESTORE_FULLSCREEN') {
+    getMonitoringState()
+      .then(async (state) => {
+        if (state.windowId !== null) {
+          await setIgnoreBlurUntil(Date.now() + 1000);
+          await chrome.windows.update(state.windowId, { state: 'fullscreen' });
+        }
+        return { ok: true };
+      })
+      .then((r) => sendResponse(r))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === 'CERTIE_RECORD_EVENT') {
+    enqueueMonitoringEvent({
+      eventType: message.eventType,
+      description: message.description,
+      targetUrl: message.targetUrl,
+      forceViolation: message.forceViolation,
+    })
+      .then((outcome) => sendResponse(outcome))
+      .catch((err) => sendResponse({ recorded: false, flagged: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === 'CERTIE_FLUSH_QUEUE') {
+    getMonitoringState()
+      .then(async (state) => {
+        if (state.activeSession) {
+          await updateMonitoringState((prev) =>
+            prev.activeSession
+              ? {
+                  ...prev,
+                  activeSession: {
+                    ...prev.activeSession,
+                    total_monitored_seconds: computeElapsedSeconds(prev),
+                  },
+                }
+              : prev
+          );
+        }
+        return flushMonitoringQueue();
+      })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ syncedCount: 0, flagged: false, error: String(err) }));
     return true;
   }
 

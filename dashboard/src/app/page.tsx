@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { Award, MonitorCheck, ShieldCheck } from 'lucide-react';
+import { Award, FileCheck2, MonitorCheck, ShieldCheck } from 'lucide-react';
 import { BRAND_TAGLINE, BRAND_TITLE } from '@certie/shared';
 import { CertieLogo } from '@/components/CertieLogo';
 import { LoginForm } from '@/components/LoginForm';
@@ -28,7 +28,7 @@ export default async function HomePage() {
         <section className="lg:col-span-7 space-y-6">
           <div className="inline-flex items-center gap-2 rounded-full bg-blue-50 border border-blue-200 px-3.5 py-1 text-xs font-semibold text-blue-700">
             <ShieldCheck className="w-4 h-4" />
-            Academic Integrity & Assessment Platform
+            External Certification Monitoring & Verification
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
@@ -36,42 +36,42 @@ export default async function HomePage() {
           </h1>
 
           <p className="text-base text-slate-600 leading-relaxed max-w-2xl">
-            Monitor student certification assessments conducted inside the Certie Chrome
-            Extension. Review exam scores, violation sequences, automatic terminations,
-            and timestamped audit trails in real time.
+            Assign external certifications from Cisco Networking Academy, IBM SkillsBuild,
+            Workato Academy, and partner platforms. Monitor student browser sessions via
+            the Certie Chrome Extension and verify completion evidence in one place.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
               <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <MonitorCheck className="w-5 h-5" />
+                <Award className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-bold text-slate-900">MV3 Chrome Extension</h3>
+              <h3 className="text-sm font-bold text-slate-900">External Assignments</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Student examination client with fullscreen enforcement, tab-switch
-                detection, and persistent state.
+                Assign external course URLs, allowed domains, deadlines, and monitoring
+                policies per section.
               </p>
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
               <div className="w-9 h-9 rounded-xl bg-cyan-50 text-cyan-600 flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" />
+                <MonitorCheck className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-bold text-slate-900">Trusted Scoring</h3>
+              <h3 className="text-sm font-bold text-slate-900">Browser Telemetry</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Server-side answer grading and atomic 3-violation termination enforcement
-                via Supabase RPCs.
+                Review visited URLs, tab switches, fullscreen exits, and offline-resilient
+                event timelines.
               </p>
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
               <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <Award className="w-5 h-5" />
+                <FileCheck2 className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-bold text-slate-900">Full Audit Trails</h3>
+              <h3 className="text-sm font-bold text-slate-900">Evidence Verification</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Inspect every violation event with sequence numbers, descriptions, and
-                exact timestamps.
+                Inspect submitted public badge URLs or uploaded certificates and record
+                verification notes.
               </p>
             </div>
           </div>

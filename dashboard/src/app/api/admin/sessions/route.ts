@@ -9,7 +9,7 @@ export async function GET() {
   }
 
   try {
-    const data = await fetchDashboardOverview();
+    const data = await fetchDashboardOverview(session.instructorProfileId);
     return NextResponse.json(data);
   } catch (err) {
     return NextResponse.json(

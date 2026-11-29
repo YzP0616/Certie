@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Award,
+  FileCheck2,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -33,7 +34,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const navItems = [
     {
       href: '/admin',
-      label: 'Monitoring Overview',
+      label: 'Student Monitoring',
       icon: LayoutDashboard,
       active: pathname === '/admin' || pathname.startsWith('/admin/sessions'),
     },
@@ -42,6 +43,12 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       label: 'Certifications',
       icon: Award,
       active: pathname.startsWith('/admin/certifications'),
+    },
+    {
+      href: '/admin/evidence',
+      label: 'Completion Verification',
+      icon: FileCheck2,
+      active: pathname.startsWith('/admin/evidence'),
     },
   ];
 
@@ -107,12 +114,10 @@ export const AdminShell: React.FC<AdminShellProps> = ({
 
   return (
     <div className="min-h-screen flex bg-slate-50">
-      {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -133,7 +138,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         </div>
       )}
 
-      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="lg:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between sticky top-0 z-30">
           <CertieLogo size={30} />

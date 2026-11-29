@@ -29,13 +29,13 @@ test('Brand compliance: zero references to legacy name across certie/', () => {
   scanDir(ROOT);
 });
 
-test('Manifest V3 configuration and icon assets exist and use minimal permissions', () => {
+test('Manifest V3 configuration and icon assets exist with minimal permissions', () => {
   const manifestPath = path.join(ROOT, 'extension', 'public', 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.short_name, 'Certie');
-  assert.deepEqual(manifest.permissions, ['storage', 'tabs']);
+  assert.deepEqual(manifest.permissions, ['storage', 'tabs', 'alarms']);
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.equal(manifest.action.default_popup, 'popup.html');
 
@@ -48,64 +48,44 @@ test('Manifest V3 configuration and icon assets exist and use minimal permission
   }
 });
 
-test('Seed SQL defines all 5 certifications with 10 questions each (50 total)', () => {
-  const seedSql = fs.readFileSync(path.join(ROOT, 'supabase', 'seed.sql'), 'utf8');
-  const expectedCerts = [
-    'Cybersecurity Fundamentals',
-    'Networking Fundamentals',
-    'Information Technology Essentials',
-    'Computer Hardware and Troubleshooting',
-    'Database Management Fundamentals',
-  ];
-  for (const title of expectedCerts) {
-    assert.ok(seedSql.includes(`'${title}'`), `Missing certification in seed.sql: ${title}`);
+test('Schema and seed SQL support external platforms, policies, and completion evidence', () => {
+  const schemaSql = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8');
+  for (const table of [
+    'public.profiles',
+    'public.certifications',
+    'public.enrollments',
+    'public.monitoring_sessions',
+    'public.monitoring_events',
+    'public.completion_evidence',
+  ]) {
+    assert.ok(schemaSql.includes(table), `Missing table ${table} in schema.sql`);
   }
-  const seededQuestions = seedSql.match(/PERFORM public\._seed_question\(/g) ?? [];
-  assert.equal(seededQuestions.length, 50, 'Expected exactly 50 seeded questions');
+
+  const seedSql = fs.readFileSync(path.join(ROOT, 'supabase', 'seed.sql'), 'utf8');
+  for (const platform of ['CISCO_NETACAD', 'IBM_SKILLSBUILD', 'WORKATO_ACADEMY']) {
+    assert.ok(seedSql.includes(platform), `Missing external platform ${platform} in seed.sql`);
+  }
 });
 
-test('Timer math accurately computes remaining seconds across pauses and refreshes', async () => {
-  // Inline pure verification matching extension/src/hooks/useExamTimer.ts
-  function computeRemainingSeconds(startedAt, pausedAt, totalPausedMs, durationMinutes, nowMs) {
-    const totalMs = durationMinutes * 60_000;
-    const startMs = Date.parse(startedAt);
-    const referenceEnd = pausedAt ? Date.parse(pausedAt) : nowMs;
-    const elapsedMs = Math.max(0, referenceEnd - startMs - totalPausedMs);
-    const remainingMs = Math.max(0, totalMs - elapsedMs);
-    return Math.ceil(remainingMs / 1000);
+test('Domain allowlist matching handles subdomains cleanly without false positives', () => {
+  function isUrlAllowed(targetUrl, allowedDomains) {
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      return allowedDomains.some((d) => {
+        const clean = d.trim().toLowerCase().replace(/^www\./, '');
+        return host === clean || host.endsWith(`.${clean}`);
+      });
+    } catch {
+      return false;
+    }
   }
 
-  const start = '2026-11-28T10:00:00.000Z';
-  // 5 minutes elapsed -> 25 minutes (1500s) left
-  assert.equal(
-    computeRemainingSeconds(start, null, 0, 30, Date.parse('2026-11-28T10:05:00.000Z')),
-    1500
-  );
-  // Paused at 10:05:00, checked at 10:15:00 -> still 1500s left while paused
-  assert.equal(
-    computeRemainingSeconds(
-      start,
-      '2026-11-28T10:05:00.000Z',
-      0,
-      30,
-      Date.parse('2026-11-28T10:15:00.000Z')
-    ),
-    1500
-  );
-  // Resumed with 120s (120000ms) totalPausedMs, now at 10:12:00 -> 10m effective elapsed -> 1200s left
-  assert.equal(
-    computeRemainingSeconds(
-      start,
-      null,
-      120_000,
-      30,
-      Date.parse('2026-11-28T10:12:00.000Z')
-    ),
-    1200
-  );
-  // Past 30 minutes -> clamped to 0
-  assert.equal(
-    computeRemainingSeconds(start, null, 0, 30, Date.parse('2026-11-28T10:35:00.000Z')),
-    0
-  );
+  const ciscoDomains = ['netacad.com', 'skillsforall.com', 'credly.com'];
+  assert.equal(isUrlAllowed('https://www.netacad.com/courses/cyber', ciscoDomains), true);
+  assert.equal(isUrlAllowed('https://learn.skillsforall.com/login', ciscoDomains), true);
+  assert.equal(isUrlAllowed('https://www.credly.com/badges/123', ciscoDomains), true);
+  assert.equal(isUrlAllowed('https://notnetacad.com/phish', ciscoDomains), false);
+  assert.equal(isUrlAllowed('https://google.com/search?q=answers', ciscoDomains), false);
 });

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getInstructorSession } from '@/lib/auth';
-import { fetchSessionDetail } from '@/lib/queries';
+import { fetchMonitoringSessionDetail } from '@/lib/queries';
 
 export async function GET(
   _request: Request,
@@ -13,7 +13,7 @@ export async function GET(
 
   const { id } = await context.params;
   try {
-    const detail = await fetchSessionDetail(id);
+    const detail = await fetchMonitoringSessionDetail(id, session.instructorProfileId);
     if (!detail) {
       return NextResponse.json({ error: 'Session not found' }, { status: 404 });
     }

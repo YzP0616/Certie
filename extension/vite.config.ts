@@ -16,7 +16,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: path.resolve(__dirname, 'popup.html'),
-        exam: path.resolve(__dirname, 'exam.html'),
+        portal: path.resolve(__dirname, 'portal.html'),
         background: path.resolve(__dirname, 'src/background/index.ts'),
       },
       output: {

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
-import { getSupabasePublicClient } from './supabaseAdmin';
+import { getSupabaseAdminClient, getSupabasePublicClient, isDashboardSupabaseConfigured } from './supabaseAdmin';
 
 export const SUPABASE_COOKIE_NAME = 'certie_sb_token';
 export const DEMO_COOKIE_NAME = 'certie_demo_session';
@@ -9,6 +9,7 @@ export interface InstructorSession {
   authenticated: boolean;
   mode: 'supabase' | 'demo_pin';
   email?: string;
+  instructorProfileId: string | null;
   label: string;
 }
 
@@ -46,7 +47,6 @@ export function verifyDemoToken(token: string | undefined): boolean {
 
   const ts = Number(tsStr);
   if (!Number.isFinite(ts)) return false;
-  // Expire demo cookie after 12 hours
   if (Date.now() - ts > 12 * 60 * 60 * 1000) return false;
 
   const expectedSig = crypto
@@ -61,6 +61,36 @@ export function verifyDemoToken(token: string | undefined): boolean {
   }
 }
 
+async function resolveOrCreateInstructorProfile(
+  authUserId: string,
+  email?: string
+): Promise<string | null> {
+  if (!isDashboardSupabaseConfigured()) return null;
+  const admin = getSupabaseAdminClient();
+  const { data: existing } = await admin
+    .from('profiles')
+    .select('id, role')
+    .eq('auth_user_id', authUserId)
+    .maybeSingle();
+
+  if (existing) {
+    return existing.role === 'INSTRUCTOR' ? existing.id : null;
+  }
+
+  const { data: created } = await admin
+    .from('profiles')
+    .insert({
+      auth_user_id: authUserId,
+      role: 'INSTRUCTOR',
+      full_name: email ? email.split('@')[0] : 'Instructor',
+      email: email ?? null,
+    })
+    .select('id')
+    .single();
+
+  return created?.id ?? null;
+}
+
 export async function getInstructorSession(): Promise<InstructorSession | null> {
   const cookieStore = await cookies();
   const sbToken = cookieStore.get(SUPABASE_COOKIE_NAME)?.value;
@@ -70,15 +100,20 @@ export async function getInstructorSession(): Promise<InstructorSession | null> 
       const supabase = getSupabasePublicClient();
       const { data, error } = await supabase.auth.getUser(sbToken);
       if (!error && data.user) {
+        const profileId = await resolveOrCreateInstructorProfile(
+          data.user.id,
+          data.user.email
+        );
         return {
           authenticated: true,
           mode: 'supabase',
           email: data.user.email ?? 'Instructor',
+          instructorProfileId: profileId,
           label: data.user.email ?? 'Supabase Instructor',
         };
       }
     } catch {
-      // Fall through to demo token check
+      // Fall through to demo PIN check
     }
   }
 
@@ -87,6 +122,7 @@ export async function getInstructorSession(): Promise<InstructorSession | null> 
     return {
       authenticated: true,
       mode: 'demo_pin',
+      instructorProfileId: null,
       label: 'Demo Instructor (PIN Mode)',
     };
   }

@@ -5,10 +5,11 @@ import Link from 'next/link';
 import {
   AlertOctagon,
   AlertTriangle,
-  ArrowUpDown,
   CheckCircle2,
+  Clock,
   ClipboardList,
   Eye,
+  FileCheck2,
   FilterX,
   Loader2,
   RefreshCw,
@@ -16,11 +17,12 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import {
-  MAX_VIOLATIONS,
+  PLATFORM_META,
   type Certification,
   type DashboardMetrics,
-  type ExamSessionStatus,
-  type ExamSessionWithRelations,
+  type EnrollmentMonitoringRow,
+  type EnrollmentStatus,
+  type VerificationStatus,
 } from '@certie/shared';
 import { StatusBadge } from './StatusBadge';
 
@@ -28,22 +30,16 @@ interface DashboardClientProps {
   initialConfigured: boolean;
   initialError?: string;
   initialMetrics: DashboardMetrics;
-  initialSessions: ExamSessionWithRelations[];
+  initialRows: EnrollmentMonitoringRow[];
   certifications: Certification[];
 }
 
-type SortKey = 'date_desc' | 'date_asc' | 'violations_desc' | 'violations_asc';
-
-const PAGE_SIZE = 10;
-
-function formatDuration(startedAt: string | null, endedAt: string | null): string {
-  if (!startedAt) return '—';
-  const start = Date.parse(startedAt);
-  const end = endedAt ? Date.parse(endedAt) : Date.now();
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return '—';
-  const totalSec = Math.round((end - start) / 1000);
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
+function formatDuration(seconds: number): string {
+  if (!seconds) return '0m 0s';
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
   return `${mins}m ${secs}s`;
 }
 
@@ -51,78 +47,66 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
   initialConfigured,
   initialError,
   initialMetrics,
-  initialSessions,
+  initialRows,
   certifications,
 }) => {
   const [configured, setConfigured] = useState(initialConfigured);
   const [error, setError] = useState<string | undefined>(initialError);
   const [metrics, setMetrics] = useState<DashboardMetrics>(initialMetrics);
-  const [sessions, setSessions] = useState<ExamSessionWithRelations[]>(initialSessions);
+  const [rows, setRows] = useState<EnrollmentMonitoringRow[]>(initialRows);
   const [refreshing, setRefreshing] = useState(false);
 
   const [search, setSearch] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
   const [certFilter, setCertFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ExamSessionStatus | ''>('');
-  const [sortBy, setSortBy] = useState<SortKey>('date_desc');
-  const [page, setPage] = useState(1);
+  const [enrollmentFilter, setEnrollmentFilter] = useState<EnrollmentStatus | ''>('');
+  const [verificationFilter, setVerificationFilter] = useState<
+    VerificationStatus | 'NONE' | ''
+  >('');
 
   const uniqueSections = useMemo(() => {
     const set = new Set<string>();
-    sessions.forEach((s) => {
-      if (s.student?.section) set.add(s.student.section);
+    rows.forEach((r) => {
+      if (r.student?.section) set.add(r.student.section);
     });
     return Array.from(set).sort();
-  }, [sessions]);
+  }, [rows]);
 
-  const filteredSessions = useMemo(() => {
+  const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = sessions.filter((s) => {
+    return rows.filter((r) => {
       if (q) {
-        const nameMatch = s.student?.full_name?.toLowerCase().includes(q);
-        const idMatch = s.student?.student_id?.toLowerCase().includes(q);
+        const nameMatch = r.student.full_name.toLowerCase().includes(q);
+        const idMatch = (r.student.student_id ?? '').toLowerCase().includes(q);
         if (!nameMatch && !idMatch) return false;
       }
-      if (sectionFilter && s.student?.section !== sectionFilter) return false;
-      if (certFilter && s.certification_id !== certFilter) return false;
-      if (statusFilter && s.status !== statusFilter) return false;
+      if (sectionFilter && r.student.section !== sectionFilter) return false;
+      if (certFilter && r.certification.id !== certFilter) return false;
+      if (enrollmentFilter && r.enrollment.enrollment_status !== enrollmentFilter) {
+        return false;
+      }
+      if (verificationFilter === 'NONE' && r.evidence !== null) return false;
+      if (
+        verificationFilter &&
+        verificationFilter !== 'NONE' &&
+        r.evidence?.verification_status !== verificationFilter
+      ) {
+        return false;
+      }
       return true;
     });
+  }, [rows, search, sectionFilter, certFilter, enrollmentFilter, verificationFilter]);
 
-    list.sort((a, b) => {
-      if (sortBy === 'date_asc') {
-        return Date.parse(a.created_at) - Date.parse(b.created_at);
-      }
-      if (sortBy === 'violations_desc') {
-        return b.violation_count - a.violation_count;
-      }
-      if (sortBy === 'violations_asc') {
-        return a.violation_count - b.violation_count;
-      }
-      return Date.parse(b.created_at) - Date.parse(a.created_at);
-    });
-
-    return list;
-  }, [sessions, search, sectionFilter, certFilter, statusFilter, sortBy]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredSessions.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const paginatedSessions = filteredSessions.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
-
-  const hasActiveFilters = Boolean(
-    search || sectionFilter || certFilter || statusFilter || sortBy !== 'date_desc'
+  const hasFilters = Boolean(
+    search || sectionFilter || certFilter || enrollmentFilter || verificationFilter
   );
 
   const clearFilters = () => {
     setSearch('');
     setSectionFilter('');
     setCertFilter('');
-    setStatusFilter('');
-    setSortBy('date_desc');
-    setPage(1);
+    setEnrollmentFilter('');
+    setVerificationFilter('');
   };
 
   const handleRefresh = async () => {
@@ -134,18 +118,18 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
         configured?: boolean;
         error?: string;
         metrics?: DashboardMetrics;
-        sessions?: ExamSessionWithRelations[];
+        rows?: EnrollmentMonitoringRow[];
       };
       if (!res.ok) {
-        setError(data.error ?? 'Failed to refresh dashboard data.');
+        setError(data.error ?? 'Failed to refresh records.');
         return;
       }
       if (typeof data.configured === 'boolean') setConfigured(data.configured);
       if (data.error) setError(data.error);
       if (data.metrics) setMetrics(data.metrics);
-      if (data.sessions) setSessions(data.sessions);
+      if (data.rows) setRows(data.rows);
     } catch {
-      setError('Network error while refreshing examination records.');
+      setError('Network error while refreshing monitoring records.');
     } finally {
       setRefreshing(false);
     }
@@ -153,14 +137,14 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Examination Monitoring Overview
+            Student Certification Monitoring
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Review certification attempts, violation counts, and chronological audit trails.
+            Track assigned external courses, browser monitoring sessions, violations, and
+            certificate verifications.
           </p>
         </div>
 
@@ -190,93 +174,86 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
       )}
 
       {/* Summary Metric Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Total Attempts
-            </span>
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <ClipboardList className="w-5 h-5" />
-            </div>
+      <section className="grid grid-cols-2 lg:grid-cols-6 gap-3.5">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Enrollments</span>
+            <ClipboardList className="w-4 h-4 text-blue-600" />
           </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-3">
-            {metrics.totalAttempts}
+          <div className="text-2xl font-extrabold text-slate-900 mt-2">
+            {metrics.totalEnrollments}
           </div>
-          <p className="text-xs text-slate-500 mt-1">All recorded examination sessions</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Clean Attempts
-            </span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Active Sessions</span>
+            <Clock className="w-4 h-4 text-cyan-600" />
           </div>
-          <div className="text-3xl font-extrabold text-emerald-700 mt-3">
-            {metrics.cleanAttempts}
+          <div className="text-2xl font-extrabold text-blue-700 mt-2">
+            {metrics.activeSessions}
           </div>
-          <p className="text-xs text-slate-500 mt-1">Completed with 0 violations</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Flagged / Terminated
-            </span>
-            <div className="p-2 rounded-xl bg-red-50 text-red-600">
-              <AlertOctagon className="w-5 h-5" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Flagged</span>
+            <AlertOctagon className="w-4 h-4 text-red-600" />
           </div>
-          <div className="text-3xl font-extrabold text-red-700 mt-3">
-            {metrics.flaggedAttempts}
+          <div className="text-2xl font-extrabold text-red-700 mt-2">
+            {metrics.flaggedSessions}
           </div>
-          <p className="text-xs text-slate-500 mt-1">Auto-terminated at 3 violations</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Recorded Violations
-            </span>
-            <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Pending Review</span>
+            <FileCheck2 className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="text-3xl font-extrabold text-amber-700 mt-3">
+          <div className="text-2xl font-extrabold text-amber-700 mt-2">
+            {metrics.pendingVerifications}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Verified</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="text-2xl font-extrabold text-emerald-700 mt-2">
+            {metrics.verifiedCompletions}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Violations</span>
+            <ShieldAlert className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-2">
             {metrics.totalViolations}
           </div>
-          <p className="text-xs text-slate-500 mt-1">Total logged integrity events</p>
         </div>
       </section>
 
-      {/* Filters & Search */}
-      <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      {/* Filters */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="relative lg:col-span-2">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
             <input
               type="text"
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Search student name or student ID..."
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search student name or ID..."
               className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
 
           <select
             value={sectionFilter}
-            onChange={(e) => {
-              setSectionFilter(e.target.value);
-              setPage(1);
-            }}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-            aria-label="Filter by section"
+            onChange={(e) => setSectionFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
           >
             <option value="">All Sections</option>
             {uniqueSections.map((sec) => (
@@ -288,86 +265,75 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
 
           <select
             value={certFilter}
-            onChange={(e) => {
-              setCertFilter(e.target.value);
-              setPage(1);
-            }}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-            aria-label="Filter by certification"
+            onChange={(e) => setCertFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
           >
             <option value="">All Certifications</option>
-            {certifications.map((cert) => (
-              <option key={cert.id} value={cert.id}>
-                {cert.title}
+            {certifications.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
               </option>
             ))}
           </select>
 
           <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as ExamSessionStatus | '');
-              setPage(1);
-            }}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-            aria-label="Filter by status"
+            value={enrollmentFilter}
+            onChange={(e) =>
+              setEnrollmentFilter(e.target.value as EnrollmentStatus | '')
+            }
+            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
           >
-            <option value="">All Statuses</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="FLAGGED">Flagged</option>
-            <option value="TIMED_OUT">Timed Out</option>
+            <option value="">All Course Statuses</option>
+            <option value="ASSIGNED">Assigned</option>
             <option value="IN_PROGRESS">In Progress</option>
-            <option value="READY">Ready</option>
+            <option value="COMPLETED">Course Completed</option>
+          </select>
+
+          <select
+            value={verificationFilter}
+            onChange={(e) =>
+              setVerificationFilter(
+                e.target.value as VerificationStatus | 'NONE' | ''
+              )
+            }
+            className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+          >
+            <option value="">All Verification States</option>
+            <option value="PENDING">Pending Review</option>
+            <option value="VERIFIED">Verified</option>
+            <option value="REJECTED">Rejected</option>
+            <option value="NONE">Not Submitted</option>
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
-          <div className="flex items-center gap-2 text-slate-600">
-            <ArrowUpDown className="w-3.5 h-3.5" />
-            <span>Sort by:</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+        <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+          <span>
+            Showing <strong>{filteredRows.length}</strong> of{' '}
+            <strong>{rows.length}</strong> student enrollments
+          </span>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-semibold"
             >
-              <option value="date_desc">Date (Newest first)</option>
-              <option value="date_asc">Date (Oldest first)</option>
-              <option value="violations_desc">Violations (Highest first)</option>
-              <option value="violations_asc">Violations (Lowest first)</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="text-slate-500">
-              Showing <strong>{filteredSessions.length}</strong> of{' '}
-              <strong>{sessions.length}</strong> sessions
-            </span>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-semibold"
-              >
-                <FilterX className="w-3.5 h-3.5" />
-                Clear filters
-              </button>
-            )}
-          </div>
+              <FilterX className="w-3.5 h-3.5" /> Clear filters
+            </button>
+          )}
         </div>
       </section>
 
-      {/* Sessions Table */}
+      {/* Student Monitoring Table */}
       <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        {paginatedSessions.length === 0 ? (
+        {filteredRows.length === 0 ? (
           <div className="p-12 text-center space-y-2">
             <ClipboardList className="w-10 h-10 text-slate-300 mx-auto" />
             <h3 className="text-sm font-bold text-slate-800">
-              No examination sessions found
+              No student monitoring records found
             </h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {sessions.length === 0
-                ? 'Once students take a certification exam through the Certie Chrome Extension, their sessions will appear here.'
-                : 'No sessions match your active search or filter criteria.'}
+              Assign certifications to sections or students under Certifications, then
+              have students open their courses via the Certie Chrome Extension.
             </p>
           </div>
         ) : (
@@ -375,102 +341,99 @@ export const DashboardClient: React.FC<DashboardClientProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="py-3.5 px-4">Student Name</th>
-                  <th className="py-3.5 px-4">Student ID</th>
-                  <th className="py-3.5 px-4">Section</th>
-                  <th className="py-3.5 px-4">Certification</th>
-                  <th className="py-3.5 px-4">Status</th>
-                  <th className="py-3.5 px-4">Score</th>
+                  <th className="py-3.5 px-4">Student</th>
+                  <th className="py-3.5 px-4">Assigned Certification</th>
+                  <th className="py-3.5 px-4">Enrollment</th>
+                  <th className="py-3.5 px-4">Session Status</th>
+                  <th className="py-3.5 px-4">Monitored Time</th>
                   <th className="py-3.5 px-4">Violations</th>
-                  <th className="py-3.5 px-4">Duration</th>
-                  <th className="py-3.5 px-4">Date</th>
+                  <th className="py-3.5 px-4">Evidence Verification</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {paginatedSessions.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3.5 px-4 font-semibold text-slate-900">
-                      {s.student?.full_name ?? 'Unknown'}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-xs text-slate-700">
-                      {s.student?.student_id ?? '—'}
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">
-                      {s.student?.section ?? '—'}
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-700 max-w-[200px] truncate">
-                      {s.certification?.title ?? '—'}
+                {filteredRows.map((row) => (
+                  <tr
+                    key={row.enrollment.id}
+                    className="hover:bg-slate-50/80 transition-colors"
+                  >
+                    <td className="py-3.5 px-4">
+                      <div className="font-semibold text-slate-900">
+                        {row.student.full_name}
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono">
+                        {row.student.student_id} • {row.student.section}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <StatusBadge status={s.status} />
+                      <div className="font-medium text-slate-900 max-w-[220px] truncate">
+                        {row.certification.title}
+                      </div>
+                      <div className="text-xs text-blue-600 font-medium">
+                        {PLATFORM_META[row.certification.platform].shortLabel}
+                      </div>
                     </td>
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      {s.score !== null ? `${s.score}%` : '—'}
+                    <td className="py-3.5 px-4">
+                      <StatusBadge
+                        kind="enrollment"
+                        value={row.enrollment.enrollment_status}
+                      />
+                    </td>
+                    <td className="py-3.5 px-4">
+                      {row.latestSession ? (
+                        <StatusBadge kind="session" value={row.latestSession.status} />
+                      ) : (
+                        <span className="text-xs text-slate-400">Not started</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-xs text-slate-700">
+                      {formatDuration(row.totalMonitoredSeconds)}
                     </td>
                     <td className="py-3.5 px-4">
                       <span
                         className={`inline-flex items-center font-semibold text-xs px-2 py-0.5 rounded-md ${
-                          s.violation_count >= 3
-                            ? 'bg-red-50 text-red-700'
-                            : s.violation_count > 0
+                          row.totalViolations > 0
                             ? 'bg-amber-50 text-amber-800'
                             : 'bg-slate-100 text-slate-600'
                         }`}
                       >
-                        {s.violation_count} / {MAX_VIOLATIONS}
+                        {row.totalViolations}
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 text-slate-600 font-mono text-xs">
-                      {formatDuration(s.started_at, s.ended_at)}
+                    <td className="py-3.5 px-4">
+                      {row.evidence ? (
+                        <StatusBadge
+                          kind="verification"
+                          value={row.evidence.verification_status}
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-400">Not submitted</span>
+                      )}
                     </td>
-                    <td className="py-3.5 px-4 text-slate-500 text-xs whitespace-nowrap">
-                      {new Date(s.created_at).toLocaleDateString()}{' '}
-                      {new Date(s.created_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <Link
-                        href={`/admin/sessions/${s.id}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50 text-blue-700 text-xs font-semibold px-3 py-1.5 transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        View Details
-                      </Link>
+                    <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
+                      {row.latestSession ? (
+                        <Link
+                          href={`/admin/sessions/${row.latestSession.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50 text-blue-700 text-xs font-semibold px-3 py-1.5"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Session
+                        </Link>
+                      ) : null}
+                      {row.evidence ? (
+                        <Link
+                          href="/admin/evidence"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 hover:bg-emerald-50 text-emerald-700 text-xs font-semibold px-3 py-1.5"
+                        >
+                          <FileCheck2 className="w-3.5 h-3.5" />
+                          Review
+                        </Link>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-600">
-            <span>
-              Page <strong>{currentPage}</strong> of <strong>{totalPages}</strong>
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
           </div>
         )}
       </section>

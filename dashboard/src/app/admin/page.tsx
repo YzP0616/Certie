@@ -14,18 +14,20 @@ export default async function AdminOverviewPage() {
 
   let overview;
   try {
-    overview = await fetchDashboardOverview();
+    overview = await fetchDashboardOverview(session.instructorProfileId);
   } catch (err) {
     overview = {
       configured: true,
-      error: err instanceof Error ? err.message : 'Unable to load dashboard records.',
+      error: err instanceof Error ? err.message : 'Unable to load monitoring records.',
       metrics: {
-        totalAttempts: 0,
-        cleanAttempts: 0,
-        flaggedAttempts: 0,
+        totalEnrollments: 0,
+        activeSessions: 0,
+        flaggedSessions: 0,
+        pendingVerifications: 0,
+        verifiedCompletions: 0,
         totalViolations: 0,
       },
-      sessions: [],
+      rows: [],
       certifications: [],
     };
   }
@@ -36,7 +38,7 @@ export default async function AdminOverviewPage() {
         initialConfigured={overview.configured}
         initialError={overview.error}
         initialMetrics={overview.metrics}
-        initialSessions={overview.sessions}
+        initialRows={overview.rows}
         certifications={overview.certifications}
       />
     </AdminShell>
